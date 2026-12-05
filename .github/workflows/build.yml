@@ -20,6 +20,7 @@ jobs:
 
       - name: Build with Buildozer
         run: |
+          sudo ln -sfn /usr/local/lib/android/sdk/cmdline-tools/latest /usr/local/lib/android/sdk/tools
           cat << 'EOF' > buildozer.spec
           [app]
           title = Hear Assist
