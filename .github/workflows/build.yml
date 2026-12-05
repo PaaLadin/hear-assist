@@ -7,11 +7,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build with Buildozer
-        uses: kivy/buildozer-action@v1
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          command: buildozer android debug
-          workdir: .
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake
+          pip install buildozer cython
+
+      - name: Build with Buildozer
+        run: |
+          sed -i 's/^android.api = .*/android.api = 34/' buildozer.spec
+          sed -i 's/^android.ndk = .*/android.ndk = 27c/' buildozer.spec
+          grep -q "^p4a.branch" buildozer.spec || echo "p4a.branch = develop" >> buildozer.spec
+          yes | buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
