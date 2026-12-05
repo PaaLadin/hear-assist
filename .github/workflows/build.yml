@@ -1,22 +1,18 @@
 name: Build APK
 on: [push]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev automake
-          pip install buildozer cython
+
       - name: Build with Buildozer
-        run: |
-          yes | buildozer android debug
+        uses: kivy/buildozer-action@v1
+        with:
+          command: buildozer android debug
+          workdir: .
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
