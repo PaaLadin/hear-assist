@@ -1,0 +1,153 @@
+name: Hear Assist 3.1 — Android APK
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hear-assist-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up the pinned JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version-file: .java-version
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+
+      - name: Read the single-source build versions
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          read_prop() {
+            local key="$1"
+            local value
+            value="$(sed -n "s/^${key}=//p" gradle.properties | head -n 1)"
+            if [[ -z "$value" ]]; then
+              echo "Missing ${key} in gradle.properties" >&2
+              exit 1
+            fi
+            printf '%s' "$value"
+          }
+          GRADLE_VERSION="$(read_prop hearAssist.gradleVersion)"
+          COMPILE_SDK="$(read_prop hearAssist.compileSdk)"
+          BUILD_TOOLS="$(read_prop hearAssist.buildToolsVersion)"
+          NDK_VERSION="$(read_prop hearAssist.ndkVersion)"
+          CMAKE_VERSION="$(read_prop hearAssist.cmakeVersion)"
+          APP_VERSION="$(read_prop hearAssist.versionName)"
+          {
+            echo "HEAR_ASSIST_GRADLE_VERSION=$GRADLE_VERSION"
+            echo "HEAR_ASSIST_COMPILE_SDK=$COMPILE_SDK"
+            echo "HEAR_ASSIST_BUILD_TOOLS=$BUILD_TOOLS"
+            echo "HEAR_ASSIST_NDK_VERSION=$NDK_VERSION"
+            echo "HEAR_ASSIST_CMAKE_VERSION=$CMAKE_VERSION"
+            echo "HEAR_ASSIST_APP_VERSION=$APP_VERSION"
+          } >> "$GITHUB_ENV"
+          {
+            echo "gradle_version=$GRADLE_VERSION"
+            echo "app_version=$APP_VERSION"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "Gradle: $GRADLE_VERSION"
+            echo "Android platform: $COMPILE_SDK"
+            echo "Build Tools: $BUILD_TOOLS"
+            echo "NDK: $NDK_VERSION"
+            echo "CMake: $CMAKE_VERSION"
+            echo "App version: $APP_VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the pinned Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platforms;android-${HEAR_ASSIST_COMPILE_SDK}" \
+            "build-tools;${HEAR_ASSIST_BUILD_TOOLS}" \
+            "ndk;${HEAR_ASSIST_NDK_VERSION}" \
+            "cmake;${HEAR_ASSIST_CMAKE_VERSION}"
+
+      - name: Set up the pinned Gradle distribution
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ steps.versions.outputs.gradle_version }}
+
+      - name: Verify toolchain and build versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          gradle --version
+          test -f "$ANDROID_HOME/ndk/$HEAR_ASSIST_NDK_VERSION/source.properties"
+          grep -q "Pkg.Revision = $HEAR_ASSIST_NDK_VERSION" \
+            "$ANDROID_HOME/ndk/$HEAR_ASSIST_NDK_VERSION/source.properties"
+
+      # There is deliberately no Gradle Wrapper in this repository snapshot.
+      # The exact Gradle distribution is installed above from gradle.properties.
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace clean assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: hear-assist-${{ steps.versions.outputs.app_version }}-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Prepare optional release signing key
+        id: prepare_release
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "release_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "No signing secret configured; skipping Release APK." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hear-assist-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/hear-assist-release.jks" >> "$GITHUB_ENV"
+          echo "release_enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed release APK (only when repository signing secrets exist)
+        if: ${{ steps.prepare_release.outputs.release_enabled == 'true' }}
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Upload signed release APK
+        if: ${{ success() && steps.prepare_release.outputs.release_enabled == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: hear-assist-${{ steps.versions.outputs.app_version }}-release-signed
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
