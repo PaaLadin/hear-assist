@@ -2,7 +2,7 @@ name: Build Hear Assist APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, v3-native-prototype ]
   pull_request:
   workflow_dispatch:
 
