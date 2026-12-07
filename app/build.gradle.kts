@@ -39,5 +39,5 @@ android {
 }
 
 dependencies {
-    implementation("com.google.oboe:oboe:1.10.2")
+    implementation("com.google.oboe:oboe:1.9.3")
 }
